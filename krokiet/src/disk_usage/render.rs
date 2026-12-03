@@ -16,6 +16,10 @@ const LINE_DARK: [u8; 4] = [52, 56, 64, 255];
 const LINE_LIGHT: [u8; 4] = [255, 255, 255, 255];
 /// Directory frames, when nested borders are on, are this much darker than the lines between rectangles.
 const NESTED_FRAME_BRIGHTNESS: f32 = 0.4;
+const HEADER_BASE_GREY: u32 = 52;
+const HEADER_GREY_STEP: u32 = 9;
+const HEADER_MAX_GREY: u32 = 140;
+const FADED_AMOUNT: f32 = 0.82;
 const HATCH_SPACING_PX: usize = 9;
 const HATCH_THICKNESS_PX: usize = 2;
 const HATCH_BRIGHTNESS: f32 = 0.7;
@@ -59,6 +63,8 @@ pub(crate) struct RenderSettings {
     /// A directory keeps its own frame around what is inside, so the lines pile up with every level of nesting;
     /// without it, entries fill their directory and only the faint border of each rectangle is left.
     pub nested_borders: bool,
+    /// For every layout item whether it has the highlighted extension; files that do not are drawn faded.
+    pub highlight: Option<Vec<bool>>,
 }
 
 /// Returns `None` when `is_current` reports that the result is no longer wanted.
@@ -80,23 +86,9 @@ fn draw_rectangles(bytes: &mut [u8], layout: &Layout, settings: &RenderSettings,
         if index % 512 == 0 && !is_current() {
             return false;
         }
-        let Shape::Rect {
-            x,
-            y,
-            width: item_width,
-            height: item_height,
-        } = item.shape
-        else {
+        let Some(rect) = pixel_rect(item, width, height) else {
             continue;
         };
-        let left = (x * width as f32).round() as u32;
-        let top = (y * height as f32).round() as u32;
-        let right = ((x + item_width) * width as f32).round() as u32;
-        let bottom = ((y + item_height) * height as f32).round() as u32;
-        if right <= left || bottom <= top {
-            continue;
-        }
-        let rect = (left, top, right, bottom);
         match (&item.composition, settings.geometry.kind) {
             (Some(composition), LayoutKind::Treemap) => {
                 draw_directory_block(bytes, width, rect, composition, usize::from(item.depth), directory_line(settings));
@@ -104,11 +96,66 @@ fn draw_rectangles(bytes: &mut [u8], layout: &Layout, settings: &RenderSettings,
             (None, LayoutKind::Treemap) if item.kind == NodeKind::Directory => {
                 let fill = directory_background(settings, usize::from(item.depth));
                 draw_framed(bytes, width, rect, fill, directory_line(settings));
+                draw_header(bytes, width, rect, item, height);
             }
-            _ => draw_framed(bytes, width, rect, item_color(item), tile_line(settings)),
+            _ => draw_framed(bytes, width, rect, tile_color(item, index, settings), tile_line(settings)),
         }
     }
+    draw_directory_frames(bytes, layout, settings);
     true
+}
+
+fn pixel_rect(item: &LayoutItem, image_width: u32, image_height: u32) -> Option<(u32, u32, u32, u32)> {
+    let Shape::Rect { x, y, width, height } = item.shape else {
+        return None;
+    };
+    let left = (x * image_width as f32).round() as u32;
+    let top = (y * image_height as f32).round() as u32;
+    let right = ((x + width) * image_width as f32).round() as u32;
+    let bottom = ((y + height) * image_height as f32).round() as u32;
+    (right > left && bottom > top).then_some((left, top, right, bottom))
+}
+
+/// Draws the sides of every opened directory over what is inside, in the grey of its level, so the whole group is
+/// outlined and the outline gets lighter with every level; deeper directories come later and win at shared edges.
+/// With a header the top side is the header itself.
+fn draw_directory_frames(bytes: &mut [u8], layout: &Layout, settings: &RenderSettings) {
+    let (width, height) = (settings.geometry.width, settings.geometry.height);
+    let opened = layout.items.iter().filter(|item| item.kind == NodeKind::Directory && item.composition.is_none());
+    for item in opened {
+        let Some((left, top, right, bottom)) = pixel_rect(item, width, height) else {
+            continue;
+        };
+        let color = frame_color(item.depth, settings);
+        fill_rect(bytes, width, (left, top, left + 1, bottom), color);
+        fill_rect(bytes, width, (right.saturating_sub(1).max(left), top, right, bottom), color);
+        fill_rect(bytes, width, (left, bottom.saturating_sub(1).max(top), right, bottom), color);
+        if item.header_height <= 0.0 {
+            fill_rect(bytes, width, (left, top, right, top + 1), color);
+        }
+    }
+}
+
+/// Outline of an opened directory: the grey of its level, darker with nested borders so it stands out from its content.
+fn frame_color(depth: u16, settings: &RenderSettings) -> [u8; 4] {
+    let color = header_color(depth);
+    if settings.nested_borders { scale_color(color, NESTED_FRAME_BRIGHTNESS) } else { color }
+}
+
+/// The bar along the top of a directory that holds its name: grey, lighter with every level, so the white text stays readable.
+fn header_color(depth: u16) -> [u8; 4] {
+    let level = (HEADER_BASE_GREY + u32::from(depth) * HEADER_GREY_STEP).min(HEADER_MAX_GREY) as u8;
+    [level, level, level, 255]
+}
+
+/// The bar along the top of a directory that holds its name.
+fn draw_header(bytes: &mut [u8], image_width: u32, rect: (u32, u32, u32, u32), item: &LayoutItem, image_height: u32) {
+    if item.header_height <= 0.0 {
+        return;
+    }
+    let (left, top, right, bottom) = rect;
+    let header_bottom = (top + (item.header_height * image_height as f32).round() as u32).min(bottom.saturating_sub(1));
+    fill_rect(bytes, image_width, (left, top, right.saturating_sub(1), header_bottom), header_color(item.depth));
 }
 
 /// The line along the right and bottom edge of every rectangle. Neighbours meet in one pixel, whatever their colours,
@@ -126,11 +173,17 @@ fn directory_line(settings: &RenderSettings) -> [u8; 4] {
     }
 }
 
-/// The fill with a `line` along its right and bottom edge.
+/// The fill with a `line` along its right and bottom edge; every pixel is written once.
 fn draw_framed(bytes: &mut [u8], image_width: u32, rect: (u32, u32, u32, u32), color: [u8; 4], line: [u8; 4]) {
     let (left, top, right, bottom) = rect;
-    fill_rect(bytes, image_width, (left, top, right, bottom), line);
     fill_rect(bytes, image_width, (left, top, right.saturating_sub(1), bottom.saturating_sub(1)), color);
+    fill_rect(bytes, image_width, (right.saturating_sub(1).max(left), top, right, bottom), line);
+    fill_rect(
+        bytes,
+        image_width,
+        (left, bottom.saturating_sub(1).max(top), right.saturating_sub(1).max(left), bottom),
+        line,
+    );
 }
 
 /// Background of a directory that has its entries drawn inside it; deeper directories are a little lighter.
@@ -208,12 +261,12 @@ fn fill_rect(bytes: &mut [u8], image_width: u32, rect: (u32, u32, u32, u32), col
         return;
     }
     let (left, columns) = (left as usize, (right.min(image_width) as usize).saturating_sub(left as usize));
-    bytes
-        .chunks_exact_mut(image_width as usize * 4)
-        .skip(top as usize)
-        .take((bottom - top) as usize)
-        .flat_map(|row| row.as_chunks_mut::<4>().0.iter_mut().skip(left).take(columns))
-        .for_each(|pixel| pixel.copy_from_slice(&color));
+    let rows = bytes.chunks_exact_mut(image_width as usize * 4).skip(top as usize).take((bottom - top) as usize);
+    for row in rows {
+        if let Some(pixels) = row.as_chunks_mut::<4>().0.get_mut(left..left + columns) {
+            pixels.fill(color);
+        }
+    }
 }
 
 struct Ring {
@@ -255,32 +308,68 @@ impl SunburstSampler {
     /// Item under a point given relative to the centre, in pixels; arcs are inset a little so that neighbours get a thin gap.
     /// The centre stays empty, its place is taken by text drawn over the chart.
     fn item_at(&self, dx: f32, dy: f32) -> Option<usize> {
+        self.locate(dx, dy).item
+    }
+
+    /// The item under a point, and how far in pixels the point is from anything that would change the answer;
+    /// `0.0` when that is not known, so the caller has to check the neighbourhood itself.
+    fn locate(&self, dx: f32, dy: f32) -> Located {
+        let unknown = |item| Located { item, margin_px: 0.0 };
         let distance = dx.hypot(dy);
         let unit_distance = distance / self.radius_px;
         if unit_distance >= 1.0 {
-            return None;
+            return Located {
+                item: None,
+                margin_px: distance - self.radius_px,
+            };
         }
         let (depth, ring_start, ring_end) = self.ring_at(unit_distance);
         if depth == 0 {
-            return None;
+            return Located {
+                item: None,
+                margin_px: ring_end * self.radius_px - distance,
+            };
         }
         let from_ring_edge = ((unit_distance - ring_start).min(ring_end - unit_distance)) * self.radius_px;
         if from_ring_edge < GAP_PX / 2.0 {
-            return None;
+            return unknown(None);
         }
         let angle = dx.atan2(-dy).rem_euclid(TAU);
-        let ring = self.rings.get(depth)?;
-        let candidate = ring.arcs.partition_point(|(start, _, _)| *start <= angle).checked_sub(1)?;
-        let &(start, end, item_index) = ring.arcs.get(candidate)?;
+        let Some(ring) = self.rings.get(depth) else { return unknown(None) };
+        let Some(candidate) = ring.arcs.partition_point(|(start, _, _)| *start <= angle).checked_sub(1) else {
+            return unknown(None);
+        };
+        let Some(&(start, end, item_index)) = ring.arcs.get(candidate) else {
+            return unknown(None);
+        };
         let (from_start, to_end) = ((angle - start) * distance, (end - angle) * distance);
-        (angle < end && from_start >= GAP_PX / 2.0 && to_end >= GAP_PX / 2.0).then_some(item_index)
+        if !(angle < end && from_start >= GAP_PX / 2.0 && to_end >= GAP_PX / 2.0) {
+            return unknown(None);
+        }
+        let margin_px = (from_ring_edge - GAP_PX / 2.0).min(from_start - GAP_PX / 2.0).min(to_end - GAP_PX / 2.0);
+        Located {
+            item: Some(item_index),
+            margin_px: if distance < MIN_FAST_PATH_RADIUS_PX { 0.0 } else { margin_px },
+        }
     }
+}
+
+struct Located {
+    item: Option<usize>,
+    margin_px: f32,
 }
 
 /// Offsets of the samples used to estimate how much of a pixel an item covers, in pixels from its centre.
 const CORNER_OFFSET: f32 = 0.35;
 const SUPERSAMPLE_STEPS: u32 = 4;
 const GAP_PX: f32 = 1.0;
+/// Farthest a sample of the pixel lies from its centre.
+const SAMPLE_REACH_PX: f32 = CORNER_OFFSET * std::f32::consts::SQRT_2;
+/// A pixel at least this far from every edge has the same item at all its samples. The margin is measured along the radius
+/// and at the radius of the pixel, a little more than the reach covers the sample being at a slightly different radius.
+const SAFE_MARGIN_PX: f32 = SAMPLE_REACH_PX + 0.25;
+/// Close to the centre the arcs are so short that the margin above is not a reliable bound.
+const MIN_FAST_PATH_RADIUS_PX: f32 = 16.0;
 
 fn draw_sunburst(bytes: &mut [u8], layout: &Layout, settings: &RenderSettings, is_current: &(dyn Fn() -> bool + Sync)) -> bool {
     let geometry = settings.geometry;
@@ -289,7 +378,7 @@ fn draw_sunburst(bytes: &mut [u8], layout: &Layout, settings: &RenderSettings, i
     let sampler = SunburstSampler::new(layout, settings.levels.max(1), radius_px);
     let center = (left as f32 + radius_px, top as f32 + radius_px);
     let image_width = geometry.width as usize;
-    let colors = |index: usize| layout.items.get(index).map(item_color);
+    let colors = |index: usize| layout.items.get(index).map(|item| tile_color(item, index, settings));
 
     let first_row = top as usize;
     let rows = bytes.chunks_exact_mut(image_width * 4).skip(first_row).take(side as usize);
@@ -316,6 +405,15 @@ fn draw_sunburst(bytes: &mut [u8], layout: &Layout, settings: &RenderSettings, i
 /// `None` means nothing is drawn in the pixel. On an edge the pixel keeps the colour of what covers it and gets transparent
 /// in proportion to how much of it is empty, so it blends with the background of the window in any theme.
 fn antialiased_pixel(sampler: &SunburstSampler, (dx, dy): (f32, f32), colors: &dyn Fn(usize) -> Option<[u8; 4]>) -> Option<[u8; 4]> {
+    let located = sampler.locate(dx, dy);
+    if located.margin_px > SAFE_MARGIN_PX {
+        return located.item.and_then(colors);
+    }
+    exact_antialiased_pixel(sampler, (dx, dy), colors)
+}
+
+/// Looks at the corners of the pixel to find out whether it lies on an edge; the slow path that decides the result.
+fn exact_antialiased_pixel(sampler: &SunburstSampler, (dx, dy): (f32, f32), colors: &dyn Fn(usize) -> Option<[u8; 4]>) -> Option<[u8; 4]> {
     let center = sampler.item_at(dx, dy);
     let corners_agree = [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)]
         .iter()
@@ -352,6 +450,19 @@ fn item_color(item: &LayoutItem) -> [u8; 4] {
     [red, green, blue, 255]
 }
 
+fn tile_color(item: &LayoutItem, index: usize, settings: &RenderSettings) -> [u8; 4] {
+    let color = item_color(item);
+    let faded = settings
+        .highlight
+        .as_ref()
+        .is_some_and(|mask| item.kind == NodeKind::File && !mask.get(index).copied().unwrap_or(false));
+    if !faded {
+        return color;
+    }
+    let background = if settings.dark_theme { [38, 38, 38, 255] } else { [232, 232, 232, 255] };
+    blend(color, background, FADED_AMOUNT)
+}
+
 fn scale_color(color: [u8; 4], factor: f32) -> [u8; 4] {
     let [red, green, blue, alpha] = color;
     [(f32::from(red) * factor) as u8, (f32::from(green) * factor) as u8, (f32::from(blue) * factor) as u8, alpha]
@@ -363,7 +474,7 @@ mod tests {
     use czkawka_core::tools::disk_usage::layout::{Layout, LayoutKind, LayoutOptions, Shape};
     use czkawka_core::tools::disk_usage::tree::{DiskNode, DiskTree};
 
-    use super::{ChartGeometry, RenderSettings, render_chart};
+    use super::{ChartGeometry, RenderSettings, SunburstSampler, antialiased_pixel, exact_antialiased_pixel, header_color, item_color, render_chart};
 
     fn sample_layout(kind: LayoutKind) -> Layout {
         let root = DiskNode::directory(
@@ -386,12 +497,58 @@ mod tests {
             levels,
             dark_theme: true,
             nested_borders: false,
+            highlight: None,
         }
     }
 
     fn pixel(bytes: &[u8], width: u32, x: u32, y: u32) -> [u8; 4] {
         let offset = ((y * width + x) * 4) as usize;
         [bytes[offset], bytes[offset + 1], bytes[offset + 2], bytes[offset + 3]]
+    }
+
+    #[test]
+    fn group_outline_without_headers_gets_lighter_on_deeper_levels() {
+        let inner = DiskNode::directory("inner", vec![DiskNode::file("song.mp3", 300, FileCategory::Audio)]);
+        let root = DiskNode::directory("/root", vec![inner]);
+        let options = LayoutOptions {
+            canvas_size_px: (200.0, 200.0),
+            min_item_size_px: 0.0,
+            nested_padding: 0.0,
+            ..LayoutOptions::new(LayoutKind::Treemap)
+        };
+        let layout = Layout::build(&DiskTree::new(vec![root]), &options);
+        let buffer = render_chart(&layout, &settings(200, 200, LayoutKind::Treemap, usize::MAX), &|| true).unwrap();
+
+        assert_eq!(
+            pixel(buffer.as_bytes(), 200, 100, 0),
+            header_color(1),
+            "the inner directory covers the whole chart and wins"
+        );
+        assert_eq!(pixel(buffer.as_bytes(), 200, 199, 100), header_color(1));
+        assert!(header_color(1)[0] > header_color(0)[0]);
+    }
+
+    #[test]
+    fn folder_header_is_grey_and_lighter_on_deeper_levels() {
+        let root = DiskNode::directory("/root", vec![DiskNode::file("song.mp3", 300, FileCategory::Audio)]);
+        let options = LayoutOptions {
+            canvas_size_px: (200.0, 200.0),
+            folder_header_px: 20.0,
+            min_item_size_px: 0.0,
+            nested_padding: 0.0,
+            ..LayoutOptions::new(LayoutKind::Treemap)
+        };
+        let layout = Layout::build(&DiskTree::new(vec![root]), &options);
+        let buffer = render_chart(&layout, &settings(200, 200, LayoutKind::Treemap, usize::MAX), &|| true).unwrap();
+
+        let file = layout.items.iter().find(|item| item.depth == 1).unwrap();
+        assert_eq!(pixel(buffer.as_bytes(), 200, 100, 5), header_color(0));
+        assert_eq!(pixel(buffer.as_bytes(), 200, 199, 100), header_color(0), "right side of the group");
+        assert_eq!(pixel(buffer.as_bytes(), 200, 100, 199), header_color(0), "bottom of the group");
+        assert_eq!(pixel(buffer.as_bytes(), 200, 0, 100), header_color(0), "left side of the group");
+        assert!(header_color(1)[0] > header_color(0)[0]);
+        assert_eq!(header_color(100), [140, 140, 140, 255]);
+        assert_eq!(pixel(buffer.as_bytes(), 200, 100, 100), item_color(file));
     }
 
     #[test]
@@ -417,6 +574,22 @@ mod tests {
     }
 
     #[test]
+    fn files_outside_the_highlight_are_faded() {
+        let layout = sample_layout(LayoutKind::Treemap);
+        let mut faded_settings = settings(100, 100, LayoutKind::Treemap, usize::MAX);
+        faded_settings.highlight = Some(vec![false; layout.items.len()]);
+        let buffer = render_chart(&layout, &faded_settings, &|| true).unwrap();
+
+        let audio = layout.items.iter().find(|item| item.category == FileCategory::Audio && item.depth == 1).unwrap();
+        let Shape::Rect { x, y, width, height } = audio.shape else {
+            panic!("treemap uses rectangles")
+        };
+        let [red, green, blue] = FileCategory::Audio.color();
+        let middle = pixel(buffer.as_bytes(), 100, ((x + width / 2.0) * 100.0) as u32, ((y + height / 2.0) * 100.0) as u32);
+        assert_ne!(middle, [red, green, blue, 255]);
+    }
+
+    #[test]
     fn rectangles_are_separated_by_a_one_pixel_line_of_one_colour() {
         let layout = sample_layout(LayoutKind::Treemap);
         let audio = layout.items.iter().find(|item| item.category == FileCategory::Audio && item.depth == 1).unwrap();
@@ -438,7 +611,7 @@ mod tests {
     }
 
     #[test]
-    fn nested_borders_make_the_line_around_a_directory_darker() {
+    fn nested_borders_make_the_frame_around_a_directory_darker() {
         let root = DiskNode::directory(
             "/root",
             vec![
@@ -459,11 +632,8 @@ mod tests {
             pixel(buffer.as_bytes(), 100, 99, 50)
         };
 
-        assert_eq!(edge(false), super::LINE_DARK);
-        assert!(
-            edge(true)[0] < super::LINE_DARK[0],
-            "the frame of the directory is darker than the lines between rectangles"
-        );
+        assert_eq!(edge(false), super::header_color(0));
+        assert!(edge(true)[0] < edge(false)[0], "the frame of the directory is darker than without nested borders");
     }
 
     #[test]
@@ -481,11 +651,11 @@ mod tests {
 
         let buffer = render_chart(&layout, &settings(60, 60, LayoutKind::Treemap, usize::MAX), &|| true).unwrap();
 
-        let mut line_pixels = 0;
-        for x in 0..60 {
-            line_pixels += usize::from(pixel(buffer.as_bytes(), 60, x, 59) == super::LINE_DARK);
-        }
-        assert!(line_pixels > 0, "tiny rectangles still leave their line");
+        let column_colors = (1..59).map(|y| pixel(buffer.as_bytes(), 60, 59, y)).collect::<Vec<_>>();
+        assert!(
+            column_colors.iter().all(|color| *color == super::header_color(0)),
+            "sub-pixel rectangles leave only the frame of the directory in the last column"
+        );
     }
 
     #[test]
@@ -521,5 +691,134 @@ mod tests {
             ..geometry
         };
         assert_eq!(flat.to_unit(0.05, 0.5), Some((0.05, 0.5)));
+    }
+
+    /// Directories of every size with files of different sizes, so there are arcs of all widths on every ring.
+    fn varied_sunburst_layout() -> Layout {
+        let mut seed = 12_345_u64;
+        let mut next = move |limit: u64| {
+            seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+            (seed >> 33) % limit + 1
+        };
+        let categories = [FileCategory::Audio, FileCategory::Binary, FileCategory::Document];
+        let directories = (0..14)
+            .map(|directory| {
+                let files = (0..9)
+                    .map(|file| DiskNode::file(format!("f{file}"), next(1000), categories[(file + directory) % categories.len()]))
+                    .collect::<Vec<_>>();
+                let inner = DiskNode::directory(
+                    format!("inner{directory}"),
+                    (0..5).map(|file| DiskNode::file(format!("i{file}"), next(300), FileCategory::Video)).collect(),
+                );
+                DiskNode::directory(format!("d{directory}"), files.into_iter().chain([inner]).collect())
+            })
+            .collect();
+        let options = LayoutOptions {
+            max_depth: 4,
+            min_arc_angle: 0.03,
+            min_size_fraction: 0.0,
+            ..LayoutOptions::new(LayoutKind::Sunburst)
+        };
+        Layout::build(&DiskTree::new(vec![DiskNode::directory("/root", directories)]), &options)
+    }
+
+    #[test]
+    fn skipping_the_corner_check_far_from_edges_gives_the_same_picture() {
+        let layout = varied_sunburst_layout();
+        let radius_px = 150.0;
+        let sampler = SunburstSampler::new(&layout, 4, radius_px);
+        let colors = |index: usize| layout.items.get(index).map(item_color);
+
+        for row in 0..300_u32 {
+            for column in 0..300_u32 {
+                let offset = (column as f32 + 0.5 - radius_px, row as f32 + 0.5 - radius_px);
+                assert_eq!(
+                    antialiased_pixel(&sampler, offset, &colors),
+                    exact_antialiased_pixel(&sampler, offset, &colors),
+                    "pixel {column},{row} differs"
+                );
+            }
+        }
+    }
+
+    /// The way rectangles were drawn before: the whole rectangle in the line colour, then the fill over it.
+    fn old_fill_rect(bytes: &mut [u8], image_width: u32, rect: (u32, u32, u32, u32), color: [u8; 4]) {
+        let (left, top, right, bottom) = rect;
+        if right <= left || bottom <= top {
+            return;
+        }
+        let (left, columns) = (left as usize, (right.min(image_width) as usize).saturating_sub(left as usize));
+        bytes
+            .chunks_exact_mut(image_width as usize * 4)
+            .skip(top as usize)
+            .take((bottom - top) as usize)
+            .flat_map(|row| row.as_chunks_mut::<4>().0.iter_mut().skip(left).take(columns))
+            .for_each(|pixel| pixel.copy_from_slice(&color));
+    }
+
+    fn old_draw_framed(bytes: &mut [u8], image_width: u32, rect: (u32, u32, u32, u32), color: [u8; 4], line: [u8; 4]) {
+        let (left, top, right, bottom) = rect;
+        old_fill_rect(bytes, image_width, (left, top, right, bottom), line);
+        old_fill_rect(bytes, image_width, (left, top, right.saturating_sub(1), bottom.saturating_sub(1)), color);
+    }
+
+    #[test]
+    fn framed_rectangle_looks_as_before_for_every_size_including_clipped_and_thin_ones() {
+        let (width, height) = (40_u32, 30_u32);
+        for left in [0, 3, 38] {
+            for top in [0, 2, 29] {
+                for right in [0, 1, 2, 4, 39, 40, 45] {
+                    for bottom in [0, 1, 3, 30, 33] {
+                        let (mut old, mut new) = (vec![9_u8; (width * height * 4) as usize], vec![9_u8; (width * height * 4) as usize]);
+                        old_draw_framed(&mut old, width, (left, top, right, bottom), [10, 20, 30, 255], [1, 2, 3, 255]);
+                        super::draw_framed(&mut new, width, (left, top, right, bottom), [10, 20, 30, 255], [1, 2, 3, 255]);
+                        assert_eq!(old, new, "rect {left},{top},{right},{bottom}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    #[ignore = "timing only, run with --ignored --nocapture"]
+    #[expect(clippy::print_stdout, reason = "timing output is the purpose of this test")]
+    fn timing_of_filling_rectangles() {
+        let (width, height) = (1200_u32, 800_u32);
+        let mut bytes = vec![0_u8; (width * height * 4) as usize];
+        let rects = (0..400_u32)
+            .map(|i| ((i * 7) % 600, (i * 3) % 400, 600 + (i * 5) % 600, 400 + (i * 11) % 400))
+            .collect::<Vec<_>>();
+        let mut time = |draw: &dyn Fn(&mut [u8], (u32, u32, u32, u32))| {
+            let start = std::time::Instant::now();
+            for _ in 0..5 {
+                for rect in &rects {
+                    draw(&mut bytes, *rect);
+                }
+            }
+            start.elapsed()
+        };
+        let old = time(&|bytes, rect| old_draw_framed(bytes, width, rect, [10, 20, 30, 255], [1, 2, 3, 255]));
+        let new = time(&|bytes, rect| super::draw_framed(bytes, width, rect, [10, 20, 30, 255], [1, 2, 3, 255]));
+        println!("draw_framed over 2000 big rectangles: old {old:?}, new {new:?}");
+    }
+
+    #[test]
+    #[ignore = "timing only, run with --ignored --nocapture"]
+    #[expect(clippy::print_stdout, reason = "timing output is the purpose of this test")]
+    fn timing_of_sunburst_pixels() {
+        let layout = varied_sunburst_layout();
+        let radius_px = 500.0;
+        let sampler = SunburstSampler::new(&layout, 4, radius_px);
+        let colors = |index: usize| layout.items.get(index).map(item_color);
+        let pixels = || (0..1000_u32).flat_map(|row| (0..1000_u32).map(move |column| (column as f32 + 0.5 - radius_px, row as f32 + 0.5 - radius_px)));
+        let start = std::time::Instant::now();
+        let exact = pixels().filter(|offset| exact_antialiased_pixel(&sampler, *offset, &colors).is_some()).count();
+        let exact_time = start.elapsed();
+        let start = std::time::Instant::now();
+        let fast = pixels().filter(|offset| antialiased_pixel(&sampler, *offset, &colors).is_some()).count();
+        println!(
+            "sunburst 1000x1000 pixels: exact {exact_time:?}, with the fast path {:?} ({exact} and {fast} drawn)",
+            start.elapsed()
+        );
     }
 }
