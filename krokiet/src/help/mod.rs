@@ -1,5 +1,6 @@
 mod disk_usage;
 mod faq;
+mod file_search;
 mod general;
 mod tools_files;
 mod tools_media;
@@ -37,22 +38,30 @@ pub(crate) fn set_help_content(app: &MainWindow) {
         tools_other::exif_remover(),
         tools_other::video_optimizer(),
         disk_usage::section(),
+        file_search::section(),
         general::shortcuts(),
         faq::faq(),
     ];
-    app.global::<HelpState>().set_sections(ModelRc::new(VecModel::from(sections)));
+    app.global::<HelpState>()
+        .set_sections(ModelRc::new(VecModel::from(sections)));
 }
 
 fn select_section_of_active_tool(app: &MainWindow) {
     let active_tab = app.global::<GuiState>().get_active_tab();
     let state = app.global::<HelpState>();
-    let section_idx = state.get_sections().iter().position(|section| section.is_tool && section.tool == active_tab);
+    let section_idx = state
+        .get_sections()
+        .iter()
+        .position(|section| section.is_tool && section.tool == active_tab);
     state.set_selected_section(section_idx.map_or(0, |idx| idx as i32));
     state.set_selected_tab(0);
 }
 
 fn block(kind: HelpBlockKind, text: String) -> HelpBlock {
-    HelpBlock { kind, text: text.into() }
+    HelpBlock {
+        kind,
+        text: text.into(),
+    }
 }
 
 fn heading(text: String) -> HelpBlock {

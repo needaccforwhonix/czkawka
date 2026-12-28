@@ -1,20 +1,41 @@
 use std::thread;
 
-use czkawka_core::common::consts::DEFAULT_THREAD_SIZE;
-use czkawka_core::common::tool_data::CommonData;
-use czkawka_core::common::traits::{ResultEntry, Search};
-use czkawka_core::common::{format_time, split_path};
-use czkawka_core::tools::same_music;
-use czkawka_core::tools::same_music::core::format_audio_duration;
-use czkawka_core::tools::same_music::{MusicEntry, MusicSimilarity, SameMusic, SameMusicParameters};
-use humansize::{BINARY, format_size};
-use slint::{ComponentHandle, SharedString, Weak};
-
-use crate::common::{MAX_INT_DATA_SIMILAR_MUSIC, MAX_STR_DATA_SIMILAR_MUSIC, split_u64_into_i32s};
-use crate::connect_scan::{
-    MessagesData, PlainRow, RowContent, ScanData, get_dt_timestamp_string, get_text_messages, grouped_rows, reset_selection_at_end, rows_into_model, set_common_settings,
+use czkawka_core::{
+    common::{
+        consts::DEFAULT_THREAD_SIZE,
+        model::CheckingMethod,
+        split_path,
+        tool_data::CommonData,
+        traits::{ResultEntry, Search},
+    },
+    tools::{
+        same_music,
+        same_music::{MusicEntry, MusicSimilarity, SameMusic, SameMusicParameters, core::format_audio_duration},
+    },
 };
-use crate::{ActiveTab, GuiState, MainWindow, flk};
+use humansize::{BINARY, format_size};
+use slint::{SharedString, Weak};
+
+use crate::{
+    ActiveTab, MainWindow,
+    common::{MAX_INT_DATA_SIMILAR_MUSIC, MAX_STR_DATA_SIMILAR_MUSIC, split_u64_into_i32s},
+    connect_scan::{
+        MessagesData, PlainRow, RowContent, ScanData, finish_scan, get_dt_timestamp_string, get_text_messages,
+        grouped_rows, reset_selection_at_end, rows_into_model, set_common_settings, set_tab_info_text,
+    },
+    flk,
+    settings::model::{ComboBoxItems, SettingsCustom},
+};
+
+pub(crate) fn no_tags_selected(settings: &SettingsCustom, combo_box_items: &ComboBoxItems) -> bool {
+    combo_box_items.audio_check_type.value == CheckingMethod::AudioTags
+        && !(settings.similar_music_sub_title
+            || settings.similar_music_sub_artist
+            || settings.similar_music_sub_bitrate
+            || settings.similar_music_sub_length
+            || settings.similar_music_sub_year
+            || settings.similar_music_sub_genre)
+}
 
 pub(crate) fn scan_similar_music(a: Weak<MainWindow>, sd: ScanData) {
     thread::Builder::new()
@@ -46,10 +67,11 @@ pub(crate) fn scan_similar_music(a: Weak<MainWindow>, sd: ScanData) {
                 sd.combo_box_items.audio_check_type.value,
                 sd.custom_settings.similar_music_sub_minimal_fragment_duration_value,
                 sd.custom_settings.similar_music_sub_maximum_difference_value as f64,
-                sd.custom_settings.similar_music_compare_fingerprints_only_with_similar_titles,
+                sd.custom_settings
+                    .similar_music_compare_fingerprints_only_with_similar_titles,
             );
             let mut tool = SameMusic::new(params);
-            set_common_settings(&mut tool, &sd.custom_settings, &sd.stop_flag);
+            set_common_settings(&mut tool, &sd.custom_settings);
 
             tool.search(&sd.stop_flag, Some(&sd.progress_sender));
 
@@ -62,7 +84,11 @@ pub(crate) fn scan_similar_music(a: Weak<MainWindow>, sd: ScanData) {
                     .map(|(original, others)| (Some(original), others))
                     .collect()
             } else {
-                tool.get_duplicated_music_entries().iter().cloned().map(|items| (None, items)).collect()
+                tool.get_duplicated_music_entries()
+                    .iter()
+                    .cloned()
+                    .map(|items| (None, items))
+                    .collect()
             };
 
             vector.sort_by_cached_key(|(_, a)| u64::MAX - a.iter().map(|e| e.size).sum::<u64>());
@@ -95,22 +121,27 @@ fn write_similar_music_results(
     items_found: usize,
     groups: usize,
 ) {
-    let scanning_time_str = format_time(info.scanning_time);
+    let scanning_time_str = crate::screenshots::scan_time(info.scanning_time);
 
     app.set_similar_music_model(rows_into_model(rows));
     if let Some(critical) = messages_data.critical {
-        app.invoke_scan_ended(critical.into());
+        finish_scan(app, ActiveTab::SimilarMusic, critical.into());
     } else {
         if !stopped_search && sd.basic_settings.play_audio_on_scan_completion {
             sd.audio_player.play_scan_completed();
         }
-        let result_message = flk!("rust_found_similar_music_files", items_found = items_found, groups = groups, time = scanning_time_str);
+        let result_message = flk!(
+            "rust_found_similar_music_files",
+            items_found = items_found,
+            groups = groups,
+            time = scanning_time_str
+        );
         if !stopped_search && sd.basic_settings.show_notification_on_scan_completion {
             crate::notification_manager::send_scan_completed_notification("Similar Music", &result_message);
         }
-        app.invoke_scan_ended(result_message.into());
+        finish_scan(app, ActiveTab::SimilarMusic, result_message.into());
     }
-    app.global::<GuiState>().set_info_text(messages_data.messages.into());
+    set_tab_info_text(app, ActiveTab::SimilarMusic, messages_data.messages);
     reset_selection_at_end(app, ActiveTab::SimilarMusic);
 }
 fn prepare_data_model_similar_music(fe: MusicEntry) -> RowContent {
@@ -130,7 +161,14 @@ fn prepare_data_model_similar_music(fe: MusicEntry) -> RowContent {
     let data_model_str = data_model_str_arr.to_vec();
     let modification_split = split_u64_into_i32s(fe.get_modified_date());
     let size_split = split_u64_into_i32s(fe.size);
-    let data_model_int_arr: [i32; MAX_INT_DATA_SIMILAR_MUSIC] = [modification_split.0, modification_split.1, size_split.0, size_split.1, fe.bitrate as i32, fe.length as i32];
+    let data_model_int_arr: [i32; MAX_INT_DATA_SIMILAR_MUSIC] = [
+        modification_split.0,
+        modification_split.1,
+        size_split.0,
+        size_split.1,
+        fe.bitrate as i32,
+        fe.length as i32,
+    ];
     let data_model_int = data_model_int_arr.to_vec();
     (data_model_str, data_model_int)
 }

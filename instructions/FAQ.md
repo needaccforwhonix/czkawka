@@ -5,9 +5,9 @@ It is derived from hundreds of real user reports and is updated alongside the pr
 
 ## Related Documentation
 
-- [Instruction_Krokiet.md](Instruction_Krokiet.md) - full guide for the Krokiet GUI (recommended frontend)
-- [Instruction_CLI.md](Instruction_CLI.md) - full guide for the command-line interface
-- [Instruction_Core.md](Instruction_Core.md) - internals: algorithms, cache, configuration format
+- [INSTRUCTION_KROKIET.md](INSTRUCTION_KROKIET.md) - full guide for the Krokiet GUI (recommended frontend)
+- [INSTRUCTION_CLI.md](INSTRUCTION_CLI.md) - full guide for the command-line interface
+- [INSTRUCTION_CORE.md](INSTRUCTION_CORE.md) - internals: algorithms, cache, configuration format
 
 ---
 
@@ -72,7 +72,8 @@ You can run instances of different tools simultaneously (each tool has its own c
 The project is **not** uniformly MIT - it depends on the component, and for the Slint apps it depends on whether you mean the source or the finished binary:
 
 - **czkawka_core** and **czkawka_cli** - MIT.
-- **Krokiet** and **Cedinia** - their **own application source code is MIT** (see `LICENSE_MIT_CODE` in each crate), **but the apps as a whole are GPL-3.0-only**. This is because they link the Slint UI framework under its free license, which is GPL-3.0; so the resulting combined work / binary must be distributed under GPL-3.0 (see `LICENSE_GPL_APP`). In other words: you may reuse their code under MIT, but a built Krokiet/Cedinia is GPL.
+- **Cedinia** (built with zelazo) is **MIT**.
+- **Krokiet** - its **own application source code is MIT** (see `LICENSE_MIT_CODE` in each crate), **but the app as a whole is GPL-3.0-only**. This is because it links the Slint UI framework under its free license, which is GPL-3.0; so the resulting combined work / binary must be distributed under GPL-3.0 (see `LICENSE_GPL_APP`). In other words: you may reuse its code under MIT, but a built Krokiet is GPL.
 - All **images and audio files** - CC BY 4.0.
 
 The per-component `LICENSE_*` files in each crate directory hold the exact texts.
@@ -148,10 +149,10 @@ The release assets stack a few naming components, e.g. `<os>_<app>[_<features>][
 
 - `krokiet` - primary graphical version of the application, fully supported and actively developed, includes new features and ongoing improvements
 - `cli` (`czkawka_cli`) - command-line version of the app
-- `cedinia` - experimental Android app
+- `cedinia` - Android app
 - `arm` / `arm64`, `x86_64` - CPU architecture. Most Windows/Linux machines use `x86_64`, while on Mac the `arm` (Apple Silicon) version is becoming the most common choice
 - `vello`, `femtovg_wgpu`, `all_backends` - alternative Krokiet rendering backends; different builds may fix some problems like blurry fonts or graphics crashes. `all_backends` bundles all of them (plus launcher scripts) in one package
-- `apk` / `aab` - Cedinia Android package formats - just use `apk`; `aab` is used only for testing purposes
+- `apk` - Cedinia Android package
 
 ### Q: Which one should I pick?
 
@@ -202,8 +203,8 @@ This is usually a GPU driver or rendering backend issue. Try, in order:
 The cache is **shared between all frontends** (CLI and Krokiet). Both read and write the same cache files in `~/.cache/czkawka/`.
 
 The Krokiet config files are:
-- `config_general.json` - window size, language, dark/light theme, current preset, etc.
-- `config_preset_N.json` (N = 0-10) - per-preset scan directories and tool settings. There are 11 slots: 10 user presets plus a reserved one ("CLI Folders").
+- `config_general.json` - window size, language, dark/light theme, default preset, scan scope sets, etc.
+- `config_preset_N.json` (N = 0, 1, ...) - per-preset tool settings and scan scope overrides. Any number of user presets plus a reserved last one ("CLI Folders").
 - `config_custom_select_state.json` - saved state for the custom-select dialog.
 
 ### Q: How large is the cache? Can it fill my disk?
@@ -298,11 +299,11 @@ Check these settings:
 
 ### Q: What image formats does Similar Images support?
 
-Supported: JPEG, PNG, BMP, TIFF, WebP, TGA, plus the less common FF (Farbfeld), QOI, EXR, and JXL. (These are the extensions the Similar Images tool actually enumerates.)
+Supported: JPEG, PNG, BMP, TIFF, WebP, TGA, plus the less common QOI, EXR, and JXL. (These are the extensions the Similar Images tool actually enumerates.)
 
 Also built in (pure-Rust decoders, no extra libraries):
-- **HEIC/HEIF** and **AVIF**: decoded by `imgalifier-heif` and `imgalifier-avif`.
-- **RAW** (CR2, NEF, ARW, etc.): RAW support is **always built in** via the pure-Rust `rawler` library, no extra library or special build is needed. Rawler reads the EXIF orientation of the file itself. Cameras that rawler does not know yet are reported as an error.
+- **HEIC/HEIF** and **AVIF**: decoded by `imagia`.
+- **RAW** (CR2, NEF, ARW, etc.): RAW support is **always built in** via the pure-Rust `imagia` library (which uses `rawler`), no extra library or special build is needed. It reads the EXIF orientation of the file itself. Cameras that rawler does not know yet are reported as an error.
 
 ### Q: Can Similar Images find duplicates across different image formats (e.g., JPEG vs WebP vs PNG)?
 

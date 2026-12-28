@@ -1,6 +1,7 @@
 import { Button, CheckBox, ComboBox, LineEdit, ScrollView, Slider } from "std-widgets.slint";
 import { ActiveTab } from "../globals/common.slint";
 import { DiskUsageState } from "../globals/disk_usage_state.slint";
+import { FileSearchState } from "../globals/file_search_state.slint";
 import { Settings } from "../globals/settings.slint";
 import { GuiState } from "../globals/gui_state.slint";
 import { TextComponent } from "settings_list.slint";
@@ -226,6 +227,7 @@ export component ToolSettings inherits ScrollView {
             }
 
             TextComponent {
+                show_dot: false;
                 name: Translations.subsettings_biggest_files_sub_number_of_files_text;
                 model <=> Settings.biggest_files_sub_number_of_files;
             }
@@ -262,7 +264,6 @@ export component ToolSettings inherits ScrollView {
                     ComboBox {
                         model <=> Settings.similar_videos_visual_preset_names;
                         current-index <=> Settings.similar_videos_visual_preset_index;
-                        current-value <=> Settings.similar_videos_visual_preset_value;
                         selected(value) => {
                             Callabler.similar_videos_visual_preset_changed();
                         }
@@ -380,7 +381,6 @@ export component ToolSettings inherits ScrollView {
                     ComboBox {
                         model <=> Settings.similar_videos_audio_preset_names;
                         current-index <=> Settings.similar_videos_audio_preset_index;
-                        current-value <=> Settings.similar_videos_audio_preset_value;
                         selected(value) => {
                             Callabler.similar_videos_audio_preset_changed();
                         }
@@ -918,25 +918,6 @@ export component ToolSettings inherits ScrollView {
             spacing: 5px;
             padding: 10px;
 
-            CheckBoxWrapper {
-                text: Translations.disk_usage_ignore_excluded_items_text;
-                checked <=> DiskUsageState.ignore_excluded_items;
-            }
-
-            CheckBoxWrapper {
-                text: Translations.disk_usage_ignore_excluded_directories_text;
-                checked <=> DiskUsageState.ignore_excluded_directories;
-            }
-
-            HintText {
-                width: root.hint_width;
-                hint_text: Translations.disk_usage_ignore_excluded_hint_text;
-            }
-
-            Rectangle {
-                height: 6px;
-            }
-
             ComboBoxWrapper {
                 text: Translations.disk_usage_content_detection_text;
                 model: [
@@ -996,6 +977,27 @@ export component ToolSettings inherits ScrollView {
                 value_changed => {
                     DiskUsageState.options_changed();
                 }
+            }
+
+            Rectangle { }
+        }
+        if GuiState.active_tab == ActiveTab.FileSearch: VerticalLayout {
+            spacing: 5px;
+            padding: 10px;
+
+            ComboBoxWrapper {
+                text: Translations.disk_usage_content_detection_text;
+                model: [
+                    Translations.disk_usage_content_detection_extension_text,
+                    Translations.disk_usage_content_detection_large_text,
+                    Translations.disk_usage_content_detection_all_text,
+                ];
+                current_index <=> FileSearchState.content_detection_index;
+            }
+
+            HintText {
+                width: root.hint_width;
+                hint_text: Translations.disk_usage_content_detection_hint_text;
             }
 
             Rectangle { }

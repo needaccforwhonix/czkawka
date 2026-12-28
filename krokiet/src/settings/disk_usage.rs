@@ -3,7 +3,7 @@ use slint::{ComponentHandle, Model};
 
 use crate::{DiskUsageMode, DiskUsageState, MainWindow};
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DiskUsageSettings {
     #[serde(default)]
     pub sunburst: bool,
@@ -11,10 +11,6 @@ pub struct DiskUsageSettings {
     pub depth: u32,
     #[serde(default = "default_content_detection_index")]
     pub content_detection_index: i32,
-    #[serde(default = "ttrue")]
-    pub ignore_excluded_items: bool,
-    #[serde(default)]
-    pub ignore_excluded_directories: bool,
     #[serde(default)]
     pub nested_borders: bool,
     #[serde(default = "ttrue")]
@@ -59,11 +55,13 @@ const fn default_min_item_px() -> u32 {
 pub(crate) fn set_disk_usage_settings_to_gui(app: &MainWindow, settings: &DiskUsageSettings) {
     crate::disk_usage::ensure_categories(app);
     let state = app.global::<DiskUsageState>();
-    state.set_mode(if settings.sunburst { DiskUsageMode::Sunburst } else { DiskUsageMode::Treemap });
+    state.set_mode(if settings.sunburst {
+        DiskUsageMode::Sunburst
+    } else {
+        DiskUsageMode::Treemap
+    });
     state.set_depth(settings.depth as f32);
     state.set_content_detection_index(settings.content_detection_index);
-    state.set_ignore_excluded_items(settings.ignore_excluded_items);
-    state.set_ignore_excluded_directories(settings.ignore_excluded_directories);
     state.set_nested_borders(settings.nested_borders);
     state.set_folder_headers(settings.folder_headers);
     state.set_group_exponent(settings.group_exponent as f32);
@@ -86,8 +84,6 @@ pub(crate) fn collect_disk_usage_settings(app: &MainWindow) -> DiskUsageSettings
         sunburst: state.get_mode() == DiskUsageMode::Sunburst,
         depth: state.get_depth().round().max(0.0) as u32,
         content_detection_index: state.get_content_detection_index(),
-        ignore_excluded_items: state.get_ignore_excluded_items(),
-        ignore_excluded_directories: state.get_ignore_excluded_directories(),
         nested_borders: state.get_nested_borders(),
         folder_headers: state.get_folder_headers(),
         group_exponent: state.get_group_exponent().round().max(0.0) as u32,
@@ -114,7 +110,6 @@ mod tests {
         assert!(!settings.sunburst);
         assert_eq!(settings.depth, 6);
         assert_eq!(settings.content_detection_index, 1);
-        assert!(settings.ignore_excluded_items);
         assert!(settings.folder_headers);
         assert!(settings.disabled_categories.is_empty());
     }

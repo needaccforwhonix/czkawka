@@ -64,7 +64,11 @@ fn getting_started_results() -> HelpTab {
 pub(super) fn getting_started() -> HelpSection {
     general_section(
         flk!("help_section_getting_started"),
-        vec![getting_started_quick_start(), getting_started_interface(), getting_started_results()],
+        vec![
+            getting_started_quick_start(),
+            getting_started_interface(),
+            getting_started_results(),
+        ],
     )
 }
 
@@ -121,7 +125,10 @@ fn selection_reference() -> HelpTab {
 }
 
 pub(super) fn selection() -> HelpSection {
-    general_section(flk!("help_section_selection"), vec![selection_selecting(), selection_actions(), selection_reference()])
+    general_section(
+        flk!("help_section_selection"),
+        vec![selection_selecting(), selection_actions(), selection_reference()],
+    )
 }
 
 fn settings_filters() -> HelpTab {
@@ -138,6 +145,26 @@ fn settings_filters() -> HelpTab {
             bullet(flk!("help_settings_filters_b8")),
             heading(flk!("help_settings_filters_h9")),
             paragraph(flk!("help_settings_filters_p10")),
+        ],
+    )
+}
+
+fn settings_scope() -> HelpTab {
+    tab(
+        flk!("help_tab_scope"),
+        vec![
+            heading(flk!("help_settings_scope_h1")),
+            paragraph(flk!("help_settings_scope_p2")),
+            bullet(flk!("help_settings_scope_b3")),
+            bullet(flk!("help_settings_scope_b4")),
+            bullet(flk!("help_settings_scope_b5")),
+            bullet(flk!("help_settings_scope_b6")),
+            heading(flk!("help_settings_scope_h7")),
+            paragraph(flk!("help_settings_scope_p8")),
+            bullet(flk!("help_settings_scope_b9")),
+            bullet(flk!("help_settings_scope_b10")),
+            bullet(flk!("help_settings_scope_b11")),
+            paragraph(flk!("help_settings_scope_p12")),
         ],
     )
 }
@@ -195,7 +222,13 @@ fn settings_files() -> HelpTab {
 pub(super) fn settings() -> HelpSection {
     general_section(
         flk!("help_section_settings"),
-        vec![settings_filters(), settings_general(), settings_presets(), settings_files()],
+        vec![
+            settings_filters(),
+            settings_scope(),
+            settings_general(),
+            settings_presets(),
+            settings_files(),
+        ],
     )
 }
 
